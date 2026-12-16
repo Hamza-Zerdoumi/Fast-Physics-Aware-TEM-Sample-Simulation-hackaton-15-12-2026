@@ -2,3 +2,6 @@ __pycache__/
 *.npz
 *.pt
 *.pyc
+
+!src/unet/unet.pt
+!src/unet/beamnet/*.pt

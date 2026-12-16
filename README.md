@@ -8,11 +8,30 @@
 | `unet/solution_unet.py` | 1 | trained networks: U-Net (particles, films), BeamNet (single crystals); grains: two-beam model |
 | `unet/solution_unet_track2.py` | 2 | the same networks, option B |
 
+## Scores (official scorer, seeds 777 and 4242)
+
+| Version | Track 1 (34 frames) | Track 2, option B (68 positions) | Track 2, option A |
+|---|---|---|---|
+| physics: `solution.py`, `solution_track2.py` | **0.885** | **0.763** | 0.166 |
+| physics, film texture from the mesoscale wave: `solution_meso.py` | 0.799 | - | - |
+| networks: `unet/solution_unet.py`, `unet/solution_unet_track2.py` | 0.824 | 0.501 | not run |
+
+A bug in the physics version was found on these two seeds and fixed, so they are not fully unseen for it.
+
+* Networks, track 1: 0.94 or more on most frames. Below the physics version: SrTiO3 (0.50, 0.13), one Si wedge frame (0.00), one bicrystal frame (0.31).
+* Networks, track 2: no score on the carbon and SiN films and the needles, where the physics version gets 1.00: the
+  correlation already fails in the lowest-frequency ring. The cause has not been examined.
+* Track 2, option B: SrTiO3, steel, Si3N4 and the nanotubes score 0 with both versions; their test fields are (almost) all vacuum.
+* Option A: limited by the camera noise of the target (about 2 %); the twin's own noise-free image scored the same on the 24 frames checked.
+* Time per track-1 frame, 8 CPU cores: physics about 9 s, networks about 75 s, reference multislice about 22-31 s.
+
+Networks: U-Net with 12.1 M parameters, 3.7 h on one GPU, 2424 training frames (specimen seeds from 20000);
+BeamNet, one per crystal orientation. Weights: `unet/unet.pt`, `unet/beamnet/*.pt`.
 ## Run
 
 Replace `/path/to/hakthon`, `YOUR_USER` and `YOUR_ACCOUNT` in the scripts first. The folder `src` is `$HK/work` in the commands below.
 `hk_tables.npz` (203 MB, too large for GitHub) is not included: create it once with `python src/make_tables.py src/hk_tables.npz`.
-The network weights are not included yet; training is still running.
+The network weights are included in `src/unet`.
 
 
     source /path/to/hakthon/env.sh
