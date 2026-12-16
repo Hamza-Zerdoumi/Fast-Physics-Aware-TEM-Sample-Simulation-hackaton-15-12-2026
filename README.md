@@ -30,6 +30,7 @@ BeamNet, one per crystal orientation. Weights: `unet/unet.pt`, `unet/beamnet/*.p
 ## Run
 
 Replace `/path/to/hakthon`, `YOUR_USER` and `YOUR_ACCOUNT` in the scripts first. The folder `src` is `$HK/work` in the commands below.
+`env.sh` lists the folders it expects next to `work`; copy it to `/path/to/hakthon`.
 `hk_tables.npz` (203 MB, too large for GitHub) is not included: create it once with `python src/make_tables.py src/hk_tables.npz`.
 The network weights are included in `src/unet`.
 
