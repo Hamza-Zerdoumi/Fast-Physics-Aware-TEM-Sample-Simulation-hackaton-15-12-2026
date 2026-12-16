@@ -10,7 +10,19 @@
 
 ## Results
 
-Official scorer, seeds 777 and 4242; the score is the mean over the 17 specimens.
+Track 1 with the official command (all 17 specimens drawn in one run), mean over seeds 101, 102, 103, 105, 777, 2026 and 4242:
+
+| Version | Track 1 | Lowest to highest seed |
+|---|---|---|
+| **physics**: `solution.py` | **0.848** | 0.733 to 0.912 |
+| physics, film texture from the mesoscale wave: `solution_meso.py` | 0.789 | 0.642 to 0.862 |
+| ceiling: the reference image scored against itself | 0.871 | 0.834 to 0.913 |
+
+Almost all of the gap to the ceiling comes from the Si bicrystal (seams in two frames, a low object score in one) and one SrTiO3 frame.
+With seed 104 the reference renderer itself stops with a `MemoryError`. Scripts: `dev/full.slurm`, `dev/ceiling_full.py`.
+
+The comparison with the networks used seeds 777 and 4242 with **each specimen scored in its own run**. This draws other fields than the
+official command, so these track-1 numbers are not comparable with the table above:
 
 | Version | Track 1 (34 frames) | Track 2, option B (68 positions) | Track 2, option A | Time per track-1 frame, 8 CPU cores |
 |---|---|---|---|---|
@@ -22,7 +34,7 @@ The reference multislice takes about 22-31 s per frame. **The physics version sc
 
 A bug in the physics version was found on these two seeds and fixed, so they are not fully unseen for it.
 
-### By specimen (mean over both seeds)
+### By specimen (single-specimen runs, mean over both seeds)
 
 | Specimen | Track 1, physics | Track 1, networks | Track 2 B, physics | Track 2 B, networks |
 |---|---|---|---|---|
