@@ -8,25 +8,60 @@
 | `unet/solution_unet.py` | 1 | trained networks: U-Net (particles, films), BeamNet (single crystals); grains: two-beam model |
 | `unet/solution_unet_track2.py` | 2 | the same networks, option B |
 
-## Scores (official scorer, seeds 777 and 4242)
+## Results
 
-| Version | Track 1 (34 frames) | Track 2, option B (68 positions) | Track 2, option A |
-|---|---|---|---|
-| physics: `solution.py`, `solution_track2.py` | **0.885** | **0.763** | 0.166 |
-| physics, film texture from the mesoscale wave: `solution_meso.py` | 0.799 | - | - |
-| networks: `unet/solution_unet.py`, `unet/solution_unet_track2.py` | 0.824 | 0.501 | not run |
+Official scorer, seeds 777 and 4242; the score is the mean over the 17 specimens.
+
+| Version | Track 1 (34 frames) | Track 2, option B (68 positions) | Track 2, option A | Time per track-1 frame, 8 CPU cores |
+|---|---|---|---|---|
+| **physics**: `solution.py`, `solution_track2.py` | **0.885** | **0.763** | 0.166 | about 9 s |
+| physics, film texture from the mesoscale wave: `solution_meso.py` | 0.799 | - | - | - |
+| networks: `unet/solution_unet.py`, `unet/solution_unet_track2.py` | 0.824 | 0.501 | not run | about 75 s |
+
+The reference multislice takes about 22-31 s per frame. **The physics version scores higher on both tracks and is the one we recommend.**
 
 A bug in the physics version was found on these two seeds and fixed, so they are not fully unseen for it.
 
-* Networks, track 1: 0.94 or more on most frames. Below the physics version: SrTiO3 (0.50, 0.13), one Si wedge frame (0.00), one bicrystal frame (0.31).
-* Networks, track 2: no score on the carbon and SiN films and the needles, where the physics version gets 1.00: the
-  correlation already fails in the lowest-frequency ring. The cause has not been examined.
-* Track 2, option B: SrTiO3, steel, Si3N4 and the nanotubes score 0 with both versions; their test fields are (almost) all vacuum.
-* Option A: limited by the camera noise of the target (about 2 %); the twin's own noise-free image scored the same on the 24 frames checked.
-* Time per track-1 frame, 8 CPU cores: physics about 9 s, networks about 75 s, reference multislice about 22-31 s.
+### By specimen (mean over both seeds)
 
-Networks: U-Net with 12.1 M parameters, 3.7 h on one GPU, 2424 training frames (specimen seeds from 20000);
-BeamNet, one per crystal orientation. Weights: `unet/unet.pt`, `unet/beamnet/*.pt`.
+| Specimen | Track 1, physics | Track 1, networks | Track 2 B, physics | Track 2 B, networks |
+|---|---|---|---|---|
+| aC_nanocrystalline | 1.00 | 0.99 | 1.00 | 0.00 |
+| Ag_nanoprisms | 0.74 | 0.98 | 1.00 | 0.84 |
+| aSiN_membrane | 1.00 | 0.99 | 1.00 | 0.00 |
+| Au_on_holey_carbon | 0.74 | 0.73 | 1.00 | 1.00 |
+| FeOx_core_shell | 0.99 | 0.99 | 1.00 | 1.00 |
+| HEA_film | 0.99 | 0.99 | 1.00 | 1.00 |
+| metallic_glass | 1.00 | 0.94 | 1.00 | 1.00 |
+| MgO_Au_ZnO_powder | 0.85 | 0.84 | 1.00 | 0.47 |
+| MgO_cubes_on_lacey | 0.75 | 0.86 | 1.00 | 0.96 |
+| MgO_small_cubes | 1.00 | 0.99 | 1.00 | 1.00 |
+| nanotubes_on_lacey | 0.75 | 0.73 | 0.00 | 0.00 |
+| needles_on_holey | 0.50 | 0.50 | 1.00 | -0.02 |
+| Si_bicrystal_glued | 0.75 | 0.65 | 1.00 | 0.52 |
+| Si_wedge_dislocations | 1.00 | 0.50 | 1.00 | 0.75 |
+| Si3N4_ceramic_IGF | 1.00 | 1.00 | 0.00 | 0.00 |
+| SrTiO3_ion_milled | 1.00 | 0.31 | 0.00 | 0.00 |
+| steel_P_segregation | 1.00 | 1.00 | 0.00 | 0.00 |
+
+* Track 2, option B: the physics version gets full marks on every specimen except SrTiO3, steel, Si3N4 and the nanotubes.
+  Those four score 0 with both versions, because their test fields are all or mostly vacuum.
+* Track 2, option A: limited by the camera noise of the target (about 2 %). The twin's own noise-free image scored the same on the 24 frames checked.
+* Networks, track 1: close to the physics version on most particles and films; weaker on single crystals (SrTiO3, one Si wedge frame, one bicrystal frame).
+* Networks, track 2: no score on the carbon and SiN films and the needles. The correlation already fails in the lowest-frequency ring;
+  the cause has not been examined.
+
+## Data
+
+* **The NOMAD set of the challenge has not been used for training or for scoring yet.** We only recomputed three of its patches with the twin:
+  SrTiO3 and steel agree to about 1e-7 or better, Au to 8e-4 (signal 0.24). See `dev/nomad_check.py`.
+* The networks were trained on data we generated with the same twin: 2424 frames (specimen seeds from 20000) for the U-Net,
+  zone-axis tables for BeamNet. The physics version needs no training.
+* All of this, the NOMAD set included, is simulated. Nothing has been tested on experimental micrographs.
+
+Networks: U-Net with 12.1 M parameters, 3.7 h on one GPU, continued from a shorter earlier run; BeamNet, one per crystal orientation.
+Weights: `unet/unet.pt`, `unet/beamnet/*.pt`. Scorer summaries: `results/`.
+
 ## Run
 
 Replace `/path/to/hakthon`, `YOUR_USER` and `YOUR_ACCOUNT` in the scripts first. The folder `src` is `$HK/work` in the commands below.
