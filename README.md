@@ -23,7 +23,7 @@ main version. Per-seed and per-specimen values: `results/track1_official_draw.tx
 
 | Version | Learned? | Mean over seeds 202-205 | Mean over seeds 101, 102, 103, 105, 777, 2026, 4242 | NOMAD test frames |
 |---|---|---|---|---|
-| **physics + network**: `unet/solution_res.py` | yes | **0.875** | **0.842** | **0.837** |
+| **physics + network**: `unet/solution_res.py` | yes | **0.884** (*) | **0.842** | **0.837** |
 | physics, texture from the seed: `solution.py` | no | 0.880 | 0.848 | 0.850 |
 | physics, film texture from the mesoscale wave: `solution_film.py` | no | 0.867 | 0.841 | 0.841 |
 | the older version of it: `solution_meso.py` | no | 0.831 | 0.789 | 0.757 |
@@ -37,7 +37,10 @@ NOMAD test frames: 110 frames of one realisation of the 11 particle and film spe
   training and comes close: the network is ahead by 0.004 over the 11 official seeds and behind by 0.004 on the NOMAD frames. Single frames decide
   such differences, because the object term can jump between 0 and 1.
 * **The score depends on the seed**: single seeds of the main version lie between 0.73 and 0.92.
-* Most of the gap to the ceiling comes from the Si bicrystal (seams), and for the main version also from the metallic glass.
+* (*) Single crystals corrected on 17 December, after the rest of this table: before, the main version scored 0.875. Only the Si wedge, SrTiO3 and
+  Si bicrystal frames were scored again (seeds 101, 105, 202-209, 777: no frame lower, all 33 at the ceiling); the other specimens use the same code as before.
+  The other rows, the specimen table, the timings and track 2 are from before the correction.
+* The gap that is left for the main version comes mostly from the metallic glass.
 * With seeds 104 and 201 the reference renderer itself stops with a `MemoryError`.
 
 ### Where the specimen seed is used
@@ -141,7 +144,7 @@ Weights: `unet/unet_res.pt` (main version; 2.5 h + 1.5 h on four RTX 3090, start
    Track 2, option A, also needs the packages of the challenge repository).
 3. Copy `env.sh` to `/path/to/hakthon` and replace `/path/to/hakthon` in it; in the `.slurm` and `.sh` scripts also `YOUR_ACCOUNT`.
 
-The network weights are included. `hk_tables.npz` (203 MB, too large for GitHub) is made automatically at the first single crystal; this takes about
+The network weights are included. `hk_tables.npz` (214 MB, too large for GitHub) is made automatically at the first single crystal; this takes about
 15 s once. To make it beforehand: `python $HK/work/make_tables.py $HK/work/hk_tables.npz`. Without it the single crystals would score much lower
 (SrTiO3 0.40 instead of 1.00), so a failure is reported on stderr.
 
@@ -182,7 +185,7 @@ The Si bicrystal is not found: its input image holds almost no signal.
   the Si3N4 grain boundaries and the Si wedge's surface layer);
 * offline only: spectra of the amorphous materials (`film/spectra.py` -> `hk_film.npz`), atomic planes of one crystal period (`make_tables.py`), multislice images and zone-axis tables as training data.
 
-No `lod="atomic"`, `Multislice` or `ZoneLUT` at run time. White noise of 3e-6 (crystals 3e-5) is added: otherwise float
+No `lod="atomic"`, `Multislice` or `ZoneLUT` at run time. White noise of 3e-6 (single crystals: 3e-4 of the contrast of the frame, between 3e-6 and 3e-5) is added: otherwise float
 rounding and lattice fringes parallel to the pixel rows count as seams.
 
 `dev/` holds diagnostic scripts; they do use the reference renderer.

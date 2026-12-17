@@ -32,8 +32,12 @@ CRYSTAL_GRID = 4                   # points between the nodes of a crystal's amp
 ZONE_KMAX = 26.0                   # beams of the zone-axis tables (1/nm)
 TABLES = {}                        # effective Hamiltonians of the zone-axis crystals (hk_tables.npz)
 DITHER = 3e-6                      # white noise (rms, vacuum = 1): rounding-level offsets between patches would count as seams
+DITHER_CRYSTAL = 3e-4              # crystals: in units of the contrast (rms) of the frame; their error is a regular fringe of 1e-5 of the contrast
+BEAMS = "reach"                    # beams of a crystal: "reach" (chosen like the reference) or "frame" (only up to the thickness of the frame, as before)
 TEXTURE = "meso"                   # amorphous texture: "meso" (from the mesoscale wave) or "procedural" (from the specimen seed)
 TILE = 64.0                        # nm, period of the amorphous texture: 64 for 256 px patches, 128 for a whole 1024 px window
+NANOTUBES = "atoms"                # nanotubes shorter than 240 nm: "atoms" or "crystal" (wrong, as before)
+PARTICLES = "column"               # "column": every pixel on its own; "propagate": beams combined in the middle of the particle, then carried to its exit plane
 BEAM_SUM = None                    # the sum over the beams of a particle on a GPU (unet/resgen.py)
 TAU = (0.0, 0.0)                   # beam tilt (rad) of a misaligned microscope
 FILM = "old"                       # texture from the mesoscale wave: "old" (mean correction of its sampling) or "exact" (sampling undone, missing band as absorption)
@@ -48,6 +52,8 @@ def tables():
     f = Path(__file__).resolve().parent / "hk_tables.npz"
     if TABLES:
         return TABLES
+    if f.with_name("hk_tables_ad.npz").is_file():                           # better: tilt dependence by automatic differentiation (crystal/make_tables_ad.py)
+        f = f.with_name("hk_tables_ad.npz")
     if not f.is_file():
         lock = f.with_suffix(".lock")
         try:
@@ -294,6 +300,8 @@ class ParticleWaves:
 
     def wave(self, p, x, y):
         """Exit wave of particle p on the grid x, y (nm, from its centre)."""
+        if p.pop.shape == "nanotube" and NANOTUBES == "atoms":
+            return self.nanotube(p, x, y)
         X, Y = np.meshgrid(x, y)
         psi = np.ones(X.shape, np.complex64)
         bs = list(self.bodies(p))
@@ -302,14 +310,39 @@ class ParticleWaves:
         GX, GY = np.meshgrid(g, g)
         zt = -min(float(np.min(np.where(b.thickness(GX, GY) > 0, b.chord(GX, GY)[0], np.inf))) for _, _, _, b, _ in bs)
         zt = -zt + 0.3 * math.ceil((zt + max(float(np.max(np.where(b.thickness(GX, GY) > 0, b.chord(GX, GY)[1], -np.inf))) for _, _, _, b, _ in bs)) / 0.3) + 0.15
-        if len(bs) == 2:
+        if len(bs) == 2:                                                    # two crystals in a row: propagating the product loses the phase between their beams
             return self.core_shell(p, bs, x, y, X, Y, zt, GX, GY)
+        ze, zt = zt, zt if PARTICLES == "column" else 0.0
         for role, mat, Rc, b, minus in bs:
             z0, z1 = b.chord(X, Y)
             z0, z1 = np.where(z1 > z0, z0, 0.0), np.where(z1 > z0, z1, 0.0)
             tab = self.table(p, role, mat, Rc, float(np.max(b.thickness(GX, GY))) + 0.3)
             self.pass_through(psi, tab, x, y, z0, z1, zt)
-        return psi
+        return self.to_exit(psi, ze - zt)
+
+    def nanotube(self, p, x, y):
+        """Short nanotube: rolled sheets of atoms, so thin that one phase grating in the middle of the tube is enough."""
+        from tem_twin3.multiscale import structures as S, wave as W
+        at = S.carbon_nanotube(p.size["L"], p.size["d"], p.size.get("walls", 1), seed=p.id, element=p.pop.cnt_element).transformed(p.R)
+        z0, z1 = float(at.pos[:, 2].min()), float(at.pos[:, 2].max())
+        n = P.good_size(max(len(x), len(y)) + 50)
+        win = W.Window(float(x[0]) + (n - 1) / 2 * D, float(y[0]) + (n - 1) / 2 * D, n, D)
+        q = at.pos[:, :2] - (x[0], y[0])
+        V = W.projected_potential(at.select(np.all((q > -0.5) & (q < (n - 12) * D), axis=1)), win)
+        k = np.fft.fftfreq(n, D)
+        w = np.exp((1j - P.ABSORB) * self.sigma * V)
+        w = sf.ifft2(sf.fft2(w - 1) * (k[None] ** 2 + k[:, None] ** 2 < KPASS ** 2)) + 1
+        return self.to_exit(w.astype(np.complex64), z0 + 0.3 * math.ceil((z1 - z0) / 0.3))[:len(y), :len(x)]
+
+    def to_exit(self, psi, dz):
+        """Free propagation over dz (nm): the diffracted beams leave sideways (by lambda g dz) and the edges blur."""
+        if dz == 0:
+            return psi
+        m = [P.good_size(n + 60) for n in psi.shape]
+        ky, kx = (np.fft.fftfreq(n, D) for n in m)
+        H = np.exp(-1j * math.pi * self.lam * dz * (kx[None] ** 2 + ky[:, None] ** 2) + 2j * math.pi * dz * (kx[None] * TAU[0] + ky[:, None] * TAU[1]))
+        a = sf.ifft2(sf.fft2(psi - 1, m) * H.astype(np.complex64))          # vacuum stays 1
+        return (a[:psi.shape[0], :psi.shape[1]] + 1).astype(np.complex64)
 
     def beams(self, tab):
         dt, gb, b = tab
@@ -451,15 +484,38 @@ class ZoneAmplitudes:
         e1, e2, z = st.zone_frame(dom.zone)
         self.E = np.array([e1, e2, z])                                      # crystal Cartesian -> zone frame
         self.L = float(np.linalg.norm(np.asarray(dom.zone, float) @ st.A)) / 10
-        self.nt = int(math.ceil(tmax / self.L)) + 1
+        self.nt = int(math.ceil(max(tmax, self.reach(tmax - 7)) / self.L)) + 1     # tmax: 12 nm above the thickest point of the frame
         self.nodes = {}
+
+    @staticmethod
+    def reach(t):
+        """Thickness up to which the reference looks for noticeable beams when its window is at most t nm thick."""
+        return next((v for v in (60.0, 120.0, 250.0) if v >= t + 5), 500.0)
 
     def node(self, i, j):
         if (i, j) not in self.nodes:
             cm = self.cm
             key = self.mat + "_" + "".join(str(v) for v in self.zone)
             th = np.array([i, j]) * self.STEP * 1e-3
-            if key + "_U" in tables():                                       # one-period scattering matrix (make_tables.py)
+            if key + "_T00" in tables():                                     # one-period scattering matrix, Taylor series in the tilt (mrad)
+                self.gz = TABLES[key + "_g"]
+                self.kp = np.hypot(self.gz[:, 0], self.gz[:, 1])
+                a, f = 2j * math.pi * self.L * (self.gz[:, :2] @ th), float(TABLES[key + "_f"])
+                U, (u, v) = TABLES[key + "_T00"].copy(), np.array([i, j]) * self.STEP
+                for p in range(4):
+                    for q in range(4 - p):
+                        T, w = TABLES.get("%s_T%d%d" % (key, p, q)), u ** p * v ** q
+                        if p + q == 0 or T is None or w == 0:
+                            continue
+                        if T.dtype == np.float16:
+                            w = np.float32(w * float(TABLES["%s_S%d%d" % (key, p, q)]))
+                            U.real += w * T[0].astype(np.float32)
+                            U.imag += w * T[1].astype(np.float32)
+                        else:
+                            U += np.float32(w) * T
+                U = (np.exp((1 - f) * a)[:, None] * U * np.exp(f * a)[None, :]).astype(np.complex64)
+                K0, v0 = None, np.eye(1, len(a), dtype=np.complex64)[0]
+            elif key + "_U" in TABLES:                                       # one-period scattering matrix (make_tables.py)
                 self.gz = TABLES[key + "_g"]
                 self.kp = np.hypot(self.gz[:, 0], self.gz[:, 1])
                 a, f = 2j * math.pi * self.L * (self.gz[:, :2] @ th), float(TABLES[key + "_f"])
@@ -491,12 +547,16 @@ class ZoneAmplitudes:
             self.nodes[(i, j)] = v.astype(np.complex64)
         return self.nodes[(i, j)]
 
-    def kept(self):
-        """Beams with noticeable amplitude near the zone axis, within 14 / nm (the reference's table holds no others)."""
+    def kept(self, t):
+        """Beams with noticeable amplitude near the zone axis, within 14 / nm (the reference's table holds no others). It is the
+        amplitude anywhere up to reach(t) that counts, also for a thinner specimen."""
+        n = int(math.ceil(self.reach(t) / self.L)) if BEAMS == "reach" else self.nt
         if not hasattr(self, "_kept"):
-            a = np.max([np.abs(self.node(i, j)).max(0) for i, j in ((0, 0), (6, 0), (0, 6), (-6, -6))], axis=0)
-            self._kept = ((a > 2e-3) & (self.kp <= 14.0)) | (self.kp < 1e-9)
-        return self._kept
+            self._kept = {}
+        if n not in self._kept:
+            a = np.max([np.abs(self.node(i, j)[:n + 1]).max(0) for i, j in ((0, 0), (6, 0), (0, 6), (-6, -6))], axis=0)
+            self._kept[n] = ((a > 2e-3) & (self.kp <= 14.0)) | (self.kp < 1e-9)
+        return self._kept[n]
 
     def _kick(self, cm):
         """First-order (Floquet-Magnus) correction for the positions of the atomic planes within the zone period:
@@ -517,7 +577,7 @@ class ZoneAmplitudes:
     def amplitudes(self, t, tx, ty):
         """Amplitudes (points, kept beams) and the total intensity in the kept beams, at thicknesses t (nm) and beam
         tilts tx, ty (mrad, zone frame): linear between the nodes of the table."""
-        kb = np.nonzero(self.kept())[0]
+        kb = np.nonzero(self.kept(float(t.max())))[0]
         u, v = tx / self.STEP, ty / self.STEP
         i0, j0 = np.floor(u).astype(int), np.floor(v).astype(int)
         fu, fv = (u - i0), (v - j0)
@@ -807,4 +867,4 @@ def generate(desc):
                             bg *= att
                             inc = bg if inc is None else inc + bg
                     out[i0:i0 + PATCH, j0:j0 + PATCH] = P.camera(lens.image(psi, D, inc), D, PATCH, px)
-    return out + ((3e-5 if cry is not None else DITHER) * rng.standard_normal(out.shape)).astype(np.float32)
+    return out + ((float(np.clip(DITHER_CRYSTAL * out.std(), DITHER, 10 * DITHER)) if cry is not None else DITHER) * rng.standard_normal(out.shape)).astype(np.float32)
