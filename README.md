@@ -4,6 +4,9 @@
 wave behind the specimen, a U-Net (12.1 M parameters) corrects it, and the fixed equations of the objective lens turn it into the image.
 With a correction of zero the result is exactly the physics image.
 
+With `mlm3` and the TEM twin importable (see *Run*), one command scores it: `python -m mlm3.hrtem_desc solution.py --seed 2026`. The `solution.py` in
+the root of this repository is the main version; the files in the table are in `src/`. Nothing is downloaded at run time.
+
 | File | Track | What it does |
 |---|---|---|
 | **`unet/solution_res.py`** | 1 | **main version**: physics wave + U-Net correction for particles and films (11 specimens); physics alone for crystals and grains (6 specimens) |

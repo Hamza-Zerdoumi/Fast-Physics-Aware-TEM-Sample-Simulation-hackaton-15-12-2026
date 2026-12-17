@@ -117,7 +117,10 @@ def without_particles(desc, pops=None):
 def no_image():
     """hd.patch_input also images the mesoscale wave (40 % of its time); only the wave is needed here, so the lens is skipped."""
     from tem_twin3.multiscale import engine
-    f = engine.ctf_image_tilted
+    f = getattr(engine, "ctf_image_tilted", None)
+    if f is None:                                                           # another version of the twin: do without this shortcut
+        yield
+        return
     engine.ctf_image_tilted = lambda psi, win, optics, inc=None, zgrad=(0.0, 0.0), max_levels=32: np.zeros(psi.shape, np.float32)
     try:
         yield
