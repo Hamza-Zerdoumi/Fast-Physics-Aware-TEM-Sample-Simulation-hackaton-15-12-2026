@@ -157,7 +157,7 @@ The network weights are included. `hk_tables.npz` (214 MB, too large for GitHub)
     sbatch $HK/work/dev/official2a.slurm          # track 2, option A: starts the TEM twin on the node
     sbatch $HK/work/unet/official_nn.slurm        # the networks, both tracks
 
-`dev/full_eval.py` scores the same 17 cases with several specimens in parallel. Training without SLURM: `gpu/` (data, training on several cards,
+`dev/full_eval.py` scores all 17 cases with several specimens in parallel. Training without SLURM: `gpu/` (data, training on several cards,
 scoring), `nomad/` (download, conversion and scoring of the NOMAD patches).
 
 The official scorer imports `resource` and runs on Linux only.
