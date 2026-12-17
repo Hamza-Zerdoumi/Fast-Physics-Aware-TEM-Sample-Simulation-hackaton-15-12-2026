@@ -18,16 +18,21 @@ With a correction of zero the result is exactly the physics image.
 Official draw: all 17 specimens of a seed, scored with the official function. Seeds 202 to 205 were not used during development of the
 main version. Per-seed and per-specimen values: `results/track1_official_draw.txt`.
 
-| Version | Learned? | Mean over seeds 202-205 | Mean over seeds 101, 102, 103, 105, 777, 2026, 4242 |
-|---|---|---|---|
-| **physics + network**: `unet/solution_res.py` | yes | **0.875** | **0.842** |
-| physics, texture from the seed: `solution.py` | no | 0.880 | 0.848 |
-| physics, film texture from the mesoscale wave: `solution_film.py` | no | 0.867 | not complete |
-| the older version of it: `solution_meso.py` | no | 0.831 | 0.789 |
-| ceiling: the reference image scored against itself | - | 0.890 | 0.871 |
+| Version | Learned? | Mean over seeds 202-205 | Mean over seeds 101, 102, 103, 105, 777, 2026, 4242 | NOMAD test frames |
+|---|---|---|---|---|
+| **physics + network**: `unet/solution_res.py` | yes | **0.875** | **0.842** | **0.837** |
+| physics, texture from the seed: `solution.py` | no | 0.880 | 0.848 | 0.850 |
+| physics, film texture from the mesoscale wave: `solution_film.py` | no | 0.867 | 0.841 | 0.841 |
+| the older version of it: `solution_meso.py` | no | 0.831 | 0.789 | 0.757 |
+| ceiling: the reference image scored against itself | - | 0.890 | 0.871 | 0.856 |
+
+NOMAD test frames: 110 frames of one realisation of the 11 particle and film specimens, never used for training (no crystals or grains).
 
 * **The ceiling is below 1** because the object term measures the gain over the mesoscale image. Where that image already reaches the limit,
   even the reference scores 0.
+* **What the network adds**: much over the physics it corrects (0.831 to 0.875, NOMAD 0.757 to 0.837). `solution_film.py`, written later, needs no
+  training and comes close: the network is ahead by 0.004 over the 11 official seeds and behind by 0.004 on the NOMAD frames. Single frames decide
+  such differences, because the object term can jump between 0 and 1.
 * **The score depends on the seed**: single seeds of the main version lie between 0.73 and 0.92.
 * Most of the gap to the ceiling comes from the Si bicrystal (seams), and for the main version also from the metallic glass.
 * With seeds 104 and 201 the reference renderer itself stops with a `MemoryError`.
@@ -43,10 +48,14 @@ The description contains the seed of the specimen, and the twin's texture functi
 
 ### Time
 
-Particles and films, one frame, 8 CPU threads, on a shared machine (RTX 3090): main version 19-26 s with the GPU and 76-93 s without it,
-measured before the last speed-up of the physics part; the twin's multislice 7-20 s for the same frames. **The main version is
-therefore not faster than the multislice on these specimens yet.** A smaller network (2.8 M parameters, `FastNet`) is in training; with it a frame takes
-6-9 s with the GPU and 14-18 s without it. Its score is not known yet.
+Main version, seed 203, one frame, 8 CPU threads, on a shared machine; next to it the twin's multislice as the official scorer reports it:
+
+| Specimen | With a GPU (RTX 3090) | CPU only | Multislice (CPU) |
+|---|---|---|---|
+| particles and films (4 specimens with the GPU, 2 without) | 11-24 s | 50-54 s | 7-16 s |
+| SrTiO3 crystal | - (does not use the network) | 16 s | 47 s |
+
+**On particles and films the main version is not faster than the multislice**; on the crystal it is about three times faster.
 
 ### What the network sees (UMAP)
 
@@ -114,11 +123,15 @@ Weights: `unet/unet_res.pt` (main version; 2.5 h + 1.5 h on four RTX 3090, start
 
 ## Run
 
-Replace `/path/to/hakthon`, `YOUR_USER` and `YOUR_ACCOUNT` in the scripts first. The folder `src` is `$HK/work` in the commands below.
-`env.sh` lists the folders it expects next to `work`; copy it to `/path/to/hakthon`.
-`hk_tables.npz` (203 MB, too large for GitHub) is not included: create it once with `python src/make_tables.py src/hk_tables.npz`.
-The network weights are included in `src/unet`.
+1. Make a folder `/path/to/hakthon` with `EDMORE/` (the TEM twin, https://github.com/ben-mengz/EDMORE, commit 82263a1), `MLM3_Challenges/`
+   (commit 7043f1d) and this repository's `src` as `work/`.
+2. `python3 -m venv /path/to/hakthon/venv`, then `/path/to/hakthon/venv/bin/pip install -r requirements.txt` (Python 3.12; enough for track 1.
+   Track 2, option A, also needs the packages of the challenge repository).
+3. Copy `env.sh` to `/path/to/hakthon` and replace `/path/to/hakthon` in it; in the `.slurm` and `.sh` scripts also `YOUR_ACCOUNT`.
 
+The network weights are included. `hk_tables.npz` (203 MB, too large for GitHub) is made automatically at the first single crystal; this takes about
+15 s once. To make it beforehand: `python $HK/work/make_tables.py $HK/work/hk_tables.npz`. Without it the single crystals would score much lower
+(SrTiO3 0.40 instead of 1.00), so a failure is reported on stderr.
 
     source /path/to/hakthon/env.sh
     python -m mlm3.hrtem_desc $HK/work/unet/solution_res.py --seed 777      # main version; uses a GPU if there is one

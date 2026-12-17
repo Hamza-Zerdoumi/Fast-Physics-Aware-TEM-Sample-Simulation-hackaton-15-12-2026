@@ -30,10 +30,13 @@ Si3N4_ceramic_IGF                0.997         0.997         0.997         0.997
 steel_P_segregation              0.872         0.872         0.872         0.872         0.872         0.872         0.872
 
 unet/solution_res.py on all seeds: 101 0.8373  102 0.8902  103 0.8928  105 0.7276  777 0.8110  2026 0.8306  4242 0.9067  202 0.8456  203 0.9006  204 0.8380  205 0.9162
+solution_film.py on the other seeds: 101 0.8361  102 0.8890  103 0.8915  105 0.7266  777 0.8097  2026 0.8294  4242 0.9056
 
 NOMAD frames of the realisation kept for testing (06027, 11 specimens x 10 frames, nomad/score.py)
 reference against itself                     0.8558
 solution.py                                  0.8504
 solution_film.py                             0.8411
+unet/solution_res.py (unet_res.pt)           0.8373
+the same network before NOMAD training       0.8371
 unet/solution_mix.py                         0.8253
 solution_meso.py                             0.7573

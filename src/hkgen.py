@@ -10,6 +10,11 @@ crystal orientations, thickness, bending, defect displacement fields). No multis
   single crystals  many-beam amplitudes W_g(thickness, tilt), synthesised with the lattice displacement of defects
 """
 import math
+import os
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 import numpy as np
 import scipy.fft as sf
@@ -24,9 +29,6 @@ PATCH = 256
 CRYSTAL_GRID = 4                   # points between the nodes of a crystal's amplitude maps
 ZONE_KMAX = 26.0                   # beams of the zone-axis tables (1/nm)
 TABLES = {}                        # effective Hamiltonians of the zone-axis crystals (hk_tables.npz)
-_t = Path(__file__).resolve().parent / "hk_tables.npz"
-if _t.is_file():
-    TABLES = dict(np.load(_t))
 DITHER = 3e-6                      # white noise (rms, vacuum = 1): rounding-level offsets between patches would count as seams
 TEXTURE = "meso"                   # amorphous texture: "meso" (from the mesoscale wave) or "procedural" (from the specimen seed)
 TILE = 64.0                        # nm, period of the amorphous texture: 64 for 256 px patches, 128 for a whole 1024 px window
@@ -38,6 +40,39 @@ MU_TEXTURE = {}                    # extra absorption (1/nm) per film material: 
 
 
 # ------------------------------------------------------------------------------------------------ helpers
+def tables():
+    """hk_tables.npz, too large for the repository: made by make_tables.py at the first crystal (about 15 s, once)."""
+    f = Path(__file__).resolve().parent / "hk_tables.npz"
+    if TABLES:
+        return TABLES
+    if not f.is_file():
+        lock = f.with_suffix(".lock")
+        try:
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL))
+            mine = True
+        except FileExistsError:                                             # another process is making them
+            mine, t0 = False, time.time()
+            while not f.is_file() and lock.exists() and time.time() - t0 < 300:
+                time.sleep(1)
+        except OSError:                                                     # read-only folder: keep them in the temporary folder
+            mine, f = False, Path(tempfile.gettempdir()) / "hk_tables.npz"
+        if not f.is_file():
+            print("hkgen: making %s (once)" % f, file=sys.stderr, flush=True)
+            tmp = f.with_name("hk_tables_%d.npz" % os.getpid())
+            r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent / "make_tables.py"), str(tmp)], capture_output=True, text=True,
+                               env=dict(os.environ, PYTHONPATH=os.pathsep.join(q for q in sys.path if q)))
+            if r.returncode == 0:
+                os.replace(tmp, f)
+            else:
+                tmp.unlink(missing_ok=True)
+                print("hkgen: WARNING, make_tables.py failed, the single crystals will score much lower:\n" + r.stderr[-1500:], file=sys.stderr, flush=True)
+        if mine:
+            lock.unlink(missing_ok=True)
+    if f.is_file():
+        TABLES.update(np.load(f))
+    return TABLES
+
+
 _CRY = {}
 
 
@@ -402,7 +437,7 @@ class ZoneAmplitudes:
             cm = self.cm
             key = self.mat + "_" + "".join(str(v) for v in self.zone)
             th = np.array([i, j]) * self.STEP * 1e-3
-            if key + "_U" in TABLES:                                        # one-period scattering matrix (make_tables.py)
+            if key + "_U" in tables():                                       # one-period scattering matrix (make_tables.py)
                 self.gz = TABLES[key + "_g"]
                 self.kp = np.hypot(self.gz[:, 0], self.gz[:, 1])
                 a, f = 2j * math.pi * self.L * (self.gz[:, :2] @ th), float(TABLES[key + "_f"])
