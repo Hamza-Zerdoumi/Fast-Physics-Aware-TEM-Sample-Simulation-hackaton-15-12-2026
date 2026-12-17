@@ -5,3 +5,5 @@ __pycache__/
 
 !src/unet/unet.pt
 !src/unet/beamnet/*.pt
+!src/unet/unet_res.pt
+!src/hk_film.npz

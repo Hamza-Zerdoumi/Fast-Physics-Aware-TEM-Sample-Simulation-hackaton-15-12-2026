@@ -99,9 +99,13 @@ def camera(I, d, size, px):
 
 def sinc_matrix(xt, x0, d0, n0, half=14, beta=9.0):
     """Interpolation matrix (len(xt), n0) from samples at x0 + i d0 to the points xt: Kaiser-windowed sinc."""
-    u = (np.asarray(xt)[:, None] - x0) / d0 - np.arange(n0)[None, :]
-    w = np.where(np.abs(u) < half, np.i0(beta * np.sqrt(np.clip(1 - (u / half) ** 2, 0, None))) / np.i0(beta), 0.0)
-    A = np.sinc(u) * w
+    p = (np.asarray(xt, float) - x0) / d0
+    j = np.floor(p).astype(int)[:, None] + np.arange(-half, half + 2)[None, :]   # only the samples inside the window
+    u = p[:, None] - j
+    v = np.sinc(u) * np.where(np.abs(u) < half, np.i0(beta * np.sqrt(np.clip(1 - (u / half) ** 2, 0, None))) / np.i0(beta), 0.0)
+    ok = (j >= 0) & (j < n0)
+    A = np.zeros((len(p), n0))
+    A[np.nonzero(ok)[0], j[ok]] = v[ok]
     return (A / A.sum(1, keepdims=True)).astype(np.float32)
 
 

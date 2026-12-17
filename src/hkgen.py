@@ -13,6 +13,7 @@ import math
 from pathlib import Path
 import numpy as np
 import scipy.fft as sf
+from scipy.linalg import solveh_banded
 from mlm3 import hrtem_desc as hd
 import hkphys as P
 
@@ -30,6 +31,9 @@ DITHER = 3e-6                      # white noise (rms, vacuum = 1): rounding-lev
 TEXTURE = "meso"                   # amorphous texture: "meso" (from the mesoscale wave) or "procedural" (from the specimen seed)
 TILE = 64.0                        # nm, period of the amorphous texture: 64 for 256 px patches, 128 for a whole 1024 px window
 TAU = (0.0, 0.0)                   # beam tilt (rad) of a misaligned microscope
+FILM = "old"                       # texture from the mesoscale wave: "old" (mean correction of its sampling) or "exact" (sampling undone, missing band as absorption)
+_f = Path(__file__).resolve().parent / "hk_film.npz"
+SPECTRA = dict(np.load(_f)) if _f.is_file() else {}    # film/spectra.py: potential spectrum of every amorphous material
 MU_TEXTURE = {}                    # extra absorption (1/nm) per film material: scattering of the texture beyond the meso grid
 
 
@@ -101,6 +105,45 @@ class MesoWave:
         Ay = P.sinc_matrix(x + c[1] - self.c[1], x0, self.d0, self.n0)
         return (Ay @ a.real) @ Ax.T + (1j * ((Ay @ a.imag) @ Ax.T) if np.iscomplexobj(a) else 0)
 
+    def tile_pixel(self):
+        """Spacing of the periodic texture tile from which the twin interpolates this window."""
+        L = 4.0
+        while L < self.n0 * self.d0:
+            L *= 2
+        return L / P.good_size(L / self.d0)
+
+    def texture(self, a, c, n):
+        """Texture on the window of a patch. The twin reads it bilinearly from a slightly finer tile, a blur that varies over
+        the window; the sampling positions are known, so the values of the tile follow from a linear system per axis."""
+        dt = self.tile_pixel()
+        if getattr(self, "_from", None) is not a:
+            self._from, self._x0 = a, [0.0, 0.0]
+            for q in (1, 0):                                                # y (rows), then x: least squares, tridiagonal
+                a = a if q else a.T
+                f = (self.c[q] + (np.arange(self.n0) - (self.n0 - 1) / 2) * self.d0) / dt
+                i = np.floor(f).astype(int)
+                w, i, self._x0[q] = f - i, i - i[0], i[0] * dt
+                m = i[-1] + 2
+                diag, off, rhs = np.full(m, 1e-5), np.zeros(m), np.zeros((m, a.shape[1]))
+                np.add.at(diag, i, (1 - w) ** 2)
+                np.add.at(diag, i + 1, w ** 2)
+                np.add.at(off, i + 1, w * (1 - w))                          # off[j]: element (j - 1, j)
+                np.add.at(rhs, i, (1 - w)[:, None] * a)
+                np.add.at(rhs, i + 1, w[:, None] * a)
+                a = solveh_banded(np.stack([off, diag]), rhs, check_finite=False)
+            self._tile = a.T.astype(np.float32)
+        x = (np.arange(n) - (n - 1) / 2) * D
+        Ax, Ay = (P.sinc_matrix(c[k] + x, self._x0[k], dt, self._tile.shape[1 - k]) for k in (0, 1))
+        return ((Ay @ self._tile) @ Ax.T).astype(np.float32)
+
+
+def missing_band(mat, dt):
+    """Variance per nm of film (V^2 nm) of the texture between the limits of the mesoscale tile and of the fine grid."""
+    k = (np.arange(400) + 0.5) / 400 * 0.5 / D
+    kx, ky = k[None, :], k[:, None]
+    S = np.interp(np.hypot(kx, ky), *SPECTRA[mat.name], right=0.0) * (np.maximum(kx, ky) > 0.5 / dt)
+    return 4 * float(S.sum()) * (k[1] - k[0]) ** 2
+
 
 _TILE = {}
 
@@ -149,17 +192,21 @@ class FilmWave:
             return t.astype(np.float32), None
         ph = np.angle(psi * np.exp(-1j * self.sigma * self.mat.V0 * t))
         dV = np.where(t > 0.5, ph / (self.sigma * np.sqrt(np.maximum(t, 0.5) / self.t0)), 0)
+        if FILM == "exact":
+            return t.astype(np.float32), dV.astype(np.float32)
         dt = 64.0 / P.good_size(64.0 / d0)                                  # its tile was sampled bilinearly: undo that
         g = 1 / np.sinc(np.fft.fftfreq(psi.shape[0], d0) * dt) ** 2
         dV = sf.ifft2(sf.fft2(dV) * (g[None, :] * g[:, None])).real
         return t.astype(np.float32), dV.astype(np.float32)
+
+    mu_lost = 0.0                                                           # 1/nm: scattering by the texture that the mesoscale grid cannot hold
 
     def wave(self, t, dV, c, n):
         mu = self.mu
         if dV is None:
             dV = texture_window(texture_tile(self.mat, self.t0, self.seed, self.cryst), c, n)
         else:
-            mu = mu + MU_TEXTURE.get(self.mat.name, 0.0)
+            mu = mu + MU_TEXTURE.get(self.mat.name, 0.0) + self.mu_lost
         t = np.clip(t, 0, None)
         return np.exp(1j * self.sigma * (self.mat.V0 * t + np.sqrt(t / self.t0) * dV) - 0.5 * mu * t).astype(np.complex64)
 
@@ -673,6 +720,8 @@ def generate(desc):
                 mw = MesoWave.quadrant(desc, lens, qi, qj)
                 F, inc0 = mw.load(desc if parts is None else d_film)
                 dV = fw.split(F, mw.d0)[1]
+                if FILM == "exact":
+                    fw.mu_lost = sigma ** 2 * missing_band(film.mat, mw.tile_pixel())
                 if inc0 is not None:
                     inc0 = inc0 * np.maximum(np.abs(F), 0.6) ** (2 * (fw.mu / fw.mu0 - 1))
             for a in range(2):
@@ -691,7 +740,7 @@ def generate(desc):
                         if poly.complexion:
                             psi, inc = complexion_texture(poly, psi, inc, tp, dist, c, nw, kv, lam, sigma)
                     else:
-                        psi = fw.wave(film_thickness(film, ctx), None if dV is None else mw.to(dV, c, nw), c, nw)
+                        psi = fw.wave(film_thickness(film, ctx), None if dV is None else (mw.texture if FILM == "exact" else mw.to)(dV, c, nw), c, nw)
                         inc = None if inc0 is None else mw.to(inc0, c, nw)
                         if plist:
                             bg = np.zeros((nw, nw), np.float32)

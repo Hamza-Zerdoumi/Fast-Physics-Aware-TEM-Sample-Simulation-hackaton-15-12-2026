@@ -13,6 +13,7 @@ scale = float(os.environ.get("SCALE", 1))
 jobs = [(s, k, p) for s, (f, p) in plan.items() for k in range(max(1, int(f * scale)))]
 t, n = int(os.environ.get("SLURM_ARRAY_TASK_ID", 0)), int(os.environ.get("SLURM_ARRAY_TASK_COUNT", 1))
 np.random.default_rng(0).shuffle(order := np.arange(len(jobs)))
+if os.environ.get("ONLY") == "waves": order = np.array([q for q in order if jobs[q][0] in PART or jobs[q][0].startswith(("aSiN", "aC", "metallic", "nanotubes", "needles"))])   # what train.py uses
 for q in order[t::n]:
     s, k, np_ = jobs[q]; f = out / ("%s_%04d.npz" % (s, k))
     if f.exists(): continue

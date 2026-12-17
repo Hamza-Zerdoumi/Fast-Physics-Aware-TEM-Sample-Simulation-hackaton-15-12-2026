@@ -1,28 +1,65 @@
 # Challenge 2.5: fast atomic-resolution TEM images, both tracks
 
+**Main submission for track 1: `src/unet/solution_res.py`, physics first, network second.** A fast physical model computes the electron
+wave behind the specimen, a U-Net (12.1 M parameters) corrects it, and the fixed equations of the objective lens turn it into the image.
+With a correction of zero the result is exactly the physics image.
+
 | File | Track | What it does |
 |---|---|---|
-| `solution.py` | 1 | physics generator; amorphous texture from the specimen seed |
-| `solution_meso.py` | 1 | the same, film texture only from the mesoscale exit wave (`hd.patch_input`) |
-| `solution_track2.py` | 2 | finds the field, rebuilds its description, uses the same generator; both evaluation modes |
-| `unet/solution_unet.py` | 1 | trained networks: U-Net (particles, films), BeamNet (single crystals); grains: two-beam model |
-| `unet/solution_unet_track2.py` | 2 | the same networks, option B |
+| **`unet/solution_res.py`** | 1 | **main version**: physics wave + U-Net correction for particles and films (11 specimens); physics alone for crystals and grains (6 specimens) |
+| `solution.py` | 1 | physics only; amorphous texture rebuilt from the specimen seed in the description |
+| `solution_film.py` | 1 | physics only; film texture from the mesoscale wave (`hd.patch_input`), its sampling undone exactly |
+| `solution_meso.py` | 1 | the older version of it, with an average correction of the sampling |
+| `solution_track2.py` | 2 | finds the field, rebuilds its description, uses the physics generator; both evaluation modes |
+| `unet/solution_unet.py`, `unet/solution_unet_track2.py` | 1, 2 | earlier networks without the physics wave: U-Net and BeamNet (single crystals) |
 
-## Results
+## Results, track 1
 
-Track 1 with the official command (all 17 specimens drawn in one run), mean over seeds 101, 102, 103, 105, 777, 2026 and 4242:
+Official draw: all 17 specimens of a seed, scored with the official function. Seeds 202 to 205 were not used during development of the
+main version. Per-seed and per-specimen values: `results/track1_official_draw.txt`.
 
-| Version | Track 1 | Lowest to highest seed |
-|---|---|---|
-| **physics**: `solution.py` | **0.848** | 0.733 to 0.912 |
-| physics, film texture from the mesoscale wave: `solution_meso.py` | 0.789 | 0.642 to 0.862 |
-| ceiling: the reference image scored against itself | 0.871 | 0.834 to 0.913 |
+| Version | Learned? | Mean over seeds 202-205 | Mean over seeds 101, 102, 103, 105, 777, 2026, 4242 |
+|---|---|---|---|
+| **physics + network**: `unet/solution_res.py` | yes | **0.875** | **0.842** |
+| physics, texture from the seed: `solution.py` | no | 0.880 | 0.848 |
+| physics, film texture from the mesoscale wave: `solution_film.py` | no | 0.867 | not complete |
+| the older version of it: `solution_meso.py` | no | 0.831 | 0.789 |
+| ceiling: the reference image scored against itself | - | 0.890 | 0.871 |
 
-Almost all of the gap to the ceiling comes from the Si bicrystal (seams in two frames, a low object score in one) and one SrTiO3 frame.
-With seed 104 the reference renderer itself stops with a `MemoryError`. Scripts: `dev/full.slurm`, `dev/ceiling_full.py`.
+* **The ceiling is below 1** because the object term measures the gain over the mesoscale image. Where that image already reaches the limit,
+  even the reference scores 0.
+* **The score depends on the seed**: single seeds of the main version lie between 0.73 and 0.92.
+* Most of the gap to the ceiling comes from the Si bicrystal (seams), and for the main version also from the metallic glass.
+* With seeds 104 and 201 the reference renderer itself stops with a `MemoryError`.
+
+### Where the specimen seed is used
+
+The description contains the seed of the specimen, and the twin's texture functions turn it into the same random texture as in the reference.
+
+* `solution.py` does this for **all** amorphous material, which is why it gets full marks on the films.
+* The main version takes the film texture from the mesoscale wave instead, **but still uses the seed for the glass at the grain boundaries of
+  Si3N4 and the surface layer of the Si wedge**. With unrelated random numbers these two specimens drop from about 1.00 to 0.21 and 0.02
+  (seeds 202-205, measured with `solution_film.py`, which treats them in the same way). Without any seed the main version would score about 0.77.
+
+### Time
+
+Particles and films, one frame, 8 CPU threads, on a shared machine (RTX 3090): main version 19-26 s with the GPU and 76-93 s without it,
+measured before the last speed-up of the physics part; the twin's multislice 7-20 s for the same frames. **The main version is
+therefore not faster than the multislice on these specimens yet.** A smaller network (2.8 M parameters, `FastNet`) is in training; with it a frame takes
+6-9 s with the GPU and 14-18 s without it. Its score is not known yet.
+
+### What the network sees (UMAP)
+
+![UMAP of the network's features](results/umap/umap_network.png)
+
+Features of the main network for 2620 patches of the 11 particle and film specimens. Our simulations and the NOMAD patches largely overlap; the error is
+concentrated in the metallic glass and some Ag and MgO patches. For the films the main direction of the features follows the film thickness,
+which led to the formula in `solution_film.py`. Scripts: `umap_analysis/`; a second figure, on the images, is in `results/umap/`.
+
+## Results, earlier networks and track 2
 
 The comparison with the networks used seeds 777 and 4242 with **each specimen scored in its own run**. This draws other fields than the
-official command, so these track-1 numbers are not comparable with the table above:
+official draw, so these track-1 numbers are not comparable with the table above:
 
 | Version | Track 1 (34 frames) | Track 2, option B (68 positions) | Track 2, option A | Time per track-1 frame, 8 CPU cores |
 |---|---|---|---|---|
@@ -30,7 +67,7 @@ official command, so these track-1 numbers are not comparable with the table abo
 | physics, film texture from the mesoscale wave: `solution_meso.py` | 0.799 | - | - | - |
 | networks: `unet/solution_unet.py`, `unet/solution_unet_track2.py` | 0.824 | 0.501 | not run | about 75 s |
 
-The reference multislice takes about 22-31 s per frame. **The physics version scores higher on both tracks and is the one we recommend.**
+The reference multislice took about 22-31 s per frame on that machine.
 
 A bug in the physics version was found on these two seeds and fixed, so they are not fully unseen for it.
 
@@ -65,14 +102,15 @@ A bug in the physics version was found on these two seeds and fixed, so they are
 
 ## Data
 
-* **The NOMAD set of the challenge has not been used for training or for scoring yet.** We only recomputed three of its patches with the twin:
-  SrTiO3 and steel agree to about 1e-7 or better, Au to 8e-4 (signal 0.24). See `dev/nomad_check.py`.
-* The networks were trained on data we generated with the same twin: 2424 frames (specimen seeds from 20000) for the U-Net,
-  zone-axis tables for BeamNet. The physics version needs no training.
+* **Main network**: 1272 frames of particles and films that we generated with the same twin (specimen seeds from 20000), then training went on with
+  patches of the organisers' **NOMAD set** added: 11 particle and film specimens, 4 realisations each, 440 frames (CC BY 4.0). A fifth realisation
+  (06027, 110 frames) was kept for testing. The NOMAD patches changed the official score by only 0.0002.
+* Crystals and grains of the NOMAD set were not used.
+* Earlier networks: 2424 frames generated with the twin for the U-Net, zone-axis tables for BeamNet. The physics versions need no training.
 * All of this, the NOMAD set included, is simulated. Nothing has been tested on experimental micrographs.
 
-Networks: U-Net with 12.1 M parameters, 3.7 h on one GPU, continued from a shorter earlier run; BeamNet, one per crystal orientation.
-Weights: `unet/unet.pt`, `unet/beamnet/*.pt`. Scorer summaries: `results/`.
+Weights: `unet/unet_res.pt` (main version; 2.5 h + 1.5 h on four RTX 3090, started from `unet/unet.pt`), `unet/unet.pt` and
+`unet/beamnet/*.pt` (earlier networks). Scorer summaries: `results/`.
 
 ## Run
 
@@ -83,12 +121,16 @@ The network weights are included in `src/unet`.
 
 
     source /path/to/hakthon/env.sh
+    python -m mlm3.hrtem_desc $HK/work/unet/solution_res.py --seed 777      # main version; uses a GPU if there is one
     python -m mlm3.hrtem_desc $HK/work/solution.py --seed 777
     python -m mlm3.hrtem $HK/work/solution_track2.py --backend harness --seed 777
     sbatch $HK/work/official.slurm                # track 1, seeds 777 and 4242
     sbatch $HK/work/official2.slurm               # track 2, option B
     sbatch $HK/work/dev/official2a.slurm          # track 2, option A: starts the TEM twin on the node
     sbatch $HK/work/unet/official_nn.slurm        # the networks, both tracks
+
+`dev/full_eval.py` scores the same 17 cases with several specimens in parallel. Training without SLURM: `gpu/` (data, training on several cards,
+scoring), `nomad/` (download, conversion and scoring of the NOMAD patches).
 
 The official scorer imports `resource` and runs on Linux only.
 
@@ -108,12 +150,12 @@ mass-thickness map (films, particles), bend contours (Si wedge), grain boundarie
 The column's aberrations are constants of the twin's default start state (`COLUMN` in `solution_track2.py`).
 The Si bicrystal is not found: its input image holds almost no signal.
 
-## What it takes from the twin (check with the organisers)
+## What it takes from the twin
 
 * `hd.patch_input`; specimen geometry from the spec; `RenderContext.field`; `ReflectionSet`;
-* texture functions `gaussian_potential`, `amorphous_tile`, `projected_potential` (in every variant for the Si3N4 grain
-  boundaries, the Si wedge's surface layer and the bicrystal's glue);
-* offline only: atomic planes of one crystal period (`make_tables.py`), multislice images and zone-axis tables as training data.
+* texture functions `gaussian_potential`, `amorphous_tile`, `projected_potential` (with the specimen seed; in every variant for
+  the Si3N4 grain boundaries and the Si wedge's surface layer);
+* offline only: spectra of the amorphous materials (`film/spectra.py` -> `hk_film.npz`), atomic planes of one crystal period (`make_tables.py`), multislice images and zone-axis tables as training data.
 
 No `lod="atomic"`, `Multislice` or `ZoneLUT` at run time. White noise of 3e-6 (crystals 3e-5) is added: otherwise float
 rounding and lattice fringes parallel to the pixel rows count as seams.

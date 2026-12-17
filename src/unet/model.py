@@ -48,9 +48,38 @@ class LensLayer(nn.Module):
 
     def forward(self, w, df):
         """w (B, 3, NW, NW): Re, Im, incoherent."""
-        w = (self.A @ w.float()) @ self.A.T
+        return self.image((self.A @ w.float()) @ self.A.T, df)
+
+    def image(self, w, df):
+        """The same for a wave on the D grid."""
         a = torch.fft.ifft2(torch.fft.fft2(torch.complex(w[:, 0], w[:, 1])) * self.H(df))
         return (self.By @ (a.real ** 2 + a.imag ** 2 + w[:, 2])) @ self.Bx.T
+
+
+class ResLens(LensLayer):
+    """Image of base + correction: base (B, 3, NT, NT) is the physics wave on the D grid, the correction is on the D0 grid."""
+
+    def __init__(self, pad=0):
+        super().__init__(pad)
+        k = np.abs(np.fft.fftfreq(NT, D))
+        lp = np.fft.ifft(np.fft.fft(np.eye(NT), axis=0) * np.clip((0.5 / D0 - k) / 0.4, 0, 1)[:, None], axis=0).real
+        x, h = (np.arange(NW) - (NW - 1) / 2) * D0, (NT - 1) / 2 * D
+        self.register_buffer("R", torch.tensor((P.sinc_matrix(np.clip(x, -h, h), -h, D, NT) @ lp).astype(np.float32)), persistent=False)
+
+    def down(self, b):
+        return (self.R @ b) @ self.R.T
+
+    def forward(self, d, base, df):
+        return self.image(base + (self.A @ d.float()) @ self.A.T, df)
+
+
+def widen(state, cin):
+    """Weights of a network with fewer inputs for one with cin inputs: the new inputs and the output layer start at zero."""
+    s = dict(state); w = s["net.stem.weight"]
+    s["net.stem.weight"] = torch.cat([w, w.new_zeros(w.shape[0], cin - w.shape[1], *w.shape[2:])], 1)
+    for k in ("net.out.weight", "net.out.bias"):
+        s[k] = torch.zeros_like(s[k])
+    return s
 
 
 class LN(nn.Module):
@@ -103,6 +132,17 @@ class UNet(nn.Module):
         return self.out(x)
 
 
+class FastNet(nn.Module):
+    """Small version: 2 x 2 pixels are folded into channels first, so nothing is computed on the full grid."""
+
+    def __init__(self, cin=4, cout=3, ch=(48, 96, 192), n=(2, 2, 6)):
+        super().__init__()
+        self.body = UNet(4 * cin, 4 * cout, ch, n)
+
+    def forward(self, x):
+        return F.pixel_shuffle(self.body(F.pixel_unshuffle(x, 2)), 2)
+
+
 def base_wave(x):
     """Known corrections of the mesoscale wave: film absorption at the atomic level, texture of thin layers."""
     a = torch.exp(-x[:, 9] / 10)
@@ -111,9 +151,9 @@ def base_wave(x):
 
 
 class Surrogate(nn.Module):
-    def __init__(self, **kw):
+    def __init__(self, fast=False, **kw):
         super().__init__()
-        self.net = UNet(**kw)
+        self.net = (FastNet if fast else UNet)(**kw)
 
     def forward(self, x, mask):
         """Exit wave (Re, Im) and incoherent intensity at the atomic level."""
