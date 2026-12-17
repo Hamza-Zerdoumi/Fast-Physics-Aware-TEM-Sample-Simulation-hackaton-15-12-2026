@@ -32,7 +32,8 @@ def to_d0(a):
 
 
 def meso_wave(desc, i0, j0):
-    w = hd.patch_input(desc, i0 - 8, j0 - 8, PATCH + 16)["wave"]
+    with G.no_image():
+        w = hd.patch_input(desc, i0 - 8, j0 - 8, PATCH + 16)["wave"]
     n, d = w["window_n"], w["window_px_nm"]
     psi = w["psi"][::-1]
     inc = np.zeros(psi.shape, np.float32) if w["incoherent"] is None else w["incoherent"][::-1]

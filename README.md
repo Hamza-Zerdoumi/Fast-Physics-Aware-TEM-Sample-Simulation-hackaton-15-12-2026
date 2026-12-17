@@ -48,14 +48,23 @@ The description contains the seed of the specimen, and the twin's texture functi
 
 ### Time
 
-Main version, seed 203, one frame, 8 CPU threads, on a shared machine; next to it the twin's multislice as the official scorer reports it:
+Official command, seed 203, all 17 specimens, one RTX 3090 and 8 CPU threads, on a shared machine (`results/official_seed203_gpu.txt`):
 
-| Specimen | With a GPU (RTX 3090) | CPU only | Multislice (CPU) |
+| Specimens | Main version, per frame | Multislice, per frame | Speed-up (total time) |
 |---|---|---|---|
-| particles and films (4 specimens with the GPU, 2 without) | 11-24 s | 50-54 s | 7-16 s |
-| SrTiO3 crystal | - (does not use the network) | 16 s | 47 s |
+| grains: HEA, Si3N4, steel | 18-20 s | 193-217 s | 10.8 x |
+| crystals: Si wedge, SrTiO3, Si bicrystal | 11-70 s | 46-85 s | 1.7 x |
+| particles, nanotubes, needles (8) | 11-22 s | 9-55 s | 1.5 x |
+| films (3) | 8-9 s | 5-6 s | 0.7 x |
+| **all 17, total** | **326 s** | **1017 s** | **3.1 x** |
 
-**On particles and films the main version is not faster than the multislice**; on the crystal it is about three times faster.
+* The time of the Si wedge (70 s) includes making `hk_tables.npz`, which happens only once.
+* **On the films the main version is slower than the multislice.** There the mesoscale wave, which the generator starts from, already takes a large part
+  of the time.
+* The official scorer traces every memory allocation, which slows the Python part. Without it, a frame of seven particle and film specimens took 5-9 s
+  with the GPU.
+* Without a GPU the network takes most of the time: 45-50 s per frame for particles and films with 8 threads. With too little free GPU memory (about 3 GB)
+  the program says so and goes on with the CPU.
 
 ### What the network sees (UMAP)
 

@@ -9,11 +9,13 @@ crystal orientations, thickness, bending, defect displacement fields). No multis
   polycrystals   mesoscale wave on a finer grid
   single crystals  many-beam amplitudes W_g(thickness, tilt), synthesised with the lattice displacement of defects
 """
+import contextlib
 import math
 import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 import numpy as np
@@ -32,6 +34,7 @@ TABLES = {}                        # effective Hamiltonians of the zone-axis cry
 DITHER = 3e-6                      # white noise (rms, vacuum = 1): rounding-level offsets between patches would count as seams
 TEXTURE = "meso"                   # amorphous texture: "meso" (from the mesoscale wave) or "procedural" (from the specimen seed)
 TILE = 64.0                        # nm, period of the amorphous texture: 64 for 256 px patches, 128 for a whole 1024 px window
+BEAM_SUM = None                    # the sum over the beams of a particle on a GPU (unet/resgen.py)
 TAU = (0.0, 0.0)                   # beam tilt (rad) of a misaligned microscope
 FILM = "old"                       # texture from the mesoscale wave: "old" (mean correction of its sampling) or "exact" (sampling undone, missing band as absorption)
 _f = Path(__file__).resolve().parent / "hk_film.npz"
@@ -110,6 +113,18 @@ def without_particles(desc, pops=None):
     return dict(desc, spec=spec)
 
 
+@contextlib.contextmanager
+def no_image():
+    """hd.patch_input also images the mesoscale wave (40 % of its time); only the wave is needed here, so the lens is skipped."""
+    from tem_twin3.multiscale import engine
+    f = engine.ctf_image_tilted
+    engine.ctf_image_tilted = lambda psi, win, optics, inc=None, zgrad=(0.0, 0.0), max_levels=32: np.zeros(psi.shape, np.float32)
+    try:
+        yield
+    finally:
+        engine.ctf_image_tilted = f
+
+
 class MesoWave:
     """The mesoscale exit wave around a square of the frame, resampled to the windows of its patches."""
 
@@ -127,7 +142,8 @@ class MesoWave:
         return cls(desc, qi * 2 * PATCH + PATCH - s // 2, qj * 2 * PATCH + PATCH - s // 2, s)
 
     def load(self, desc):
-        w = hd.patch_input(desc, *self.args)["wave"]
+        with no_image():
+            w = hd.patch_input(desc, *self.args)["wave"]
         self.n0, self.d0 = w["window_n"], w["window_px_nm"]
         return w["psi"][::-1].copy(), None if w["incoherent"] is None else w["incoherent"][::-1].copy()
 
@@ -152,12 +168,12 @@ class MesoWave:
         the window; the sampling positions are known, so the values of the tile follow from a linear system per axis."""
         dt = self.tile_pixel()
         if getattr(self, "_from", None) is not a:
-            self._from, self._x0 = a, [0.0, 0.0]
+            src, x0 = a, [0.0, 0.0]
             for q in (1, 0):                                                # y (rows), then x: least squares, tridiagonal
                 a = a if q else a.T
                 f = (self.c[q] + (np.arange(self.n0) - (self.n0 - 1) / 2) * self.d0) / dt
                 i = np.floor(f).astype(int)
-                w, i, self._x0[q] = f - i, i - i[0], i[0] * dt
+                w, i, x0[q] = f - i, i - i[0], i[0] * dt
                 m = i[-1] + 2
                 diag, off, rhs = np.full(m, 1e-5), np.zeros(m), np.zeros((m, a.shape[1]))
                 np.add.at(diag, i, (1 - w) ** 2)
@@ -166,7 +182,7 @@ class MesoWave:
                 np.add.at(rhs, i, (1 - w)[:, None] * a)
                 np.add.at(rhs, i + 1, w[:, None] * a)
                 a = solveh_banded(np.stack([off, diag]), rhs, check_finite=False)
-            self._tile = a.T.astype(np.float32)
+            self._tile, self._x0, self._from = a.T.astype(np.float32), x0, src
         x = (np.arange(n) - (n - 1) / 2) * D
         Ax, Ay = (P.sinc_matrix(c[k] + x, self._x0[k], dt, self._tile.shape[1 - k]) for k in (0, 1))
         return ((Ay @ self._tile) @ Ax.T).astype(np.float32)
@@ -250,7 +266,7 @@ class FilmWave:
 class ParticleWaves:
     def __init__(self, comp, kv, lam, sigma):
         self.comp, self.kv, self.lam, self.sigma = comp, kv, lam, sigma
-        self.tab = {}
+        self.tab, self.lock = {}, threading.RLock()
 
     def atomic(self, p):
         """Particles the reference builds from atoms (the very long ones stay mesoscale)."""
@@ -266,11 +282,12 @@ class ParticleWaves:
 
     def table(self, p, role, mat, Rc, tmax):
         key = (p.id, role)
-        if key not in self.tab:
-            dt = 0.25
-            self.tab[key] = (dt,) + crystal_model(mat, self.kv, self.sigma).smatrix_table(
-                Rc, dt, int(math.ceil(tmax / dt)) + 1, k_pass=KPASS, tilt=TAU)
-        return self.tab[key]
+        with self.lock:
+            if key not in self.tab:
+                dt = 0.25
+                self.tab[key] = (dt,) + crystal_model(mat, self.kv, self.sigma).smatrix_table(
+                    Rc, dt, int(math.ceil(tmax / dt)) + 1, k_pass=KPASS, tilt=TAU)
+            return self.tab[key]
 
     def wave(self, p, x, y):
         """Exit wave of particle p on the grid x, y (nm, from its centre)."""
@@ -311,7 +328,9 @@ class ParticleWaves:
         ii, jj = np.nonzero(m)
         acc = np.zeros(len(k), np.complex64)
         h = np.zeros(2) if h is None else h
-        for q in self.beams(tab):
+        if BEAM_SUM is not None:
+            acc = BEAM_SUM(b, gb, self.beams(tab), k0, f, ze, t, h, zt, self.lam, TAU, x, y, ii, jj)
+        for q in self.beams(tab) if BEAM_SUM is None else ():
             g = gb[q, :2] + h
             ph = 2 * math.pi * gb[q, 2] * ze - math.pi * self.lam * ((g @ g) * (zt - ze) + (h @ h) * t) + 2 * math.pi * (g[0] * TAU[0] + g[1] * TAU[1]) * (zt - ze)
             acc += (b[k0, q] * (1 - f) + b[k0 + 1, q] * f) * np.exp(1j * ph).astype(np.complex64) \

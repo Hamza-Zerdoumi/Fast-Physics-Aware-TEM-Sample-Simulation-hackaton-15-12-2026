@@ -48,8 +48,7 @@ class Field:
         mw, dV, inc0 = meso or self.meso(i0 + PATCH // 2, j0 + PATCH // 2)
         c, n = hd.patch_centre(self.desc, i0, j0, PATCH), self.nw
         ctx = G.geometry(self.sp, self.optics, c, n, self.px)
-        self.t = G.film_thickness(self.film, ctx)
-        psi = np.asarray(self.fw.wave(self.t, (mw.texture if G.FILM == "exact" else mw.to)(dV, c, n), c, n), np.complex64)
+        psi = np.asarray(self.fw.wave(G.film_thickness(self.film, ctx), (mw.texture if G.FILM == "exact" else mw.to)(dV, c, n), c, n), np.complex64)
         inc = np.zeros((n, n), np.float32) if inc0 is None else mw.to(inc0, c, n).astype(np.float32)
         if self.parts is not None:
             h = n * D / 2
